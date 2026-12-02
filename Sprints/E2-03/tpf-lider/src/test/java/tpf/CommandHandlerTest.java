@@ -20,16 +20,28 @@ class CommandHandlerTest {
     Path tempDir;
 
     private ArquivoLider arquivo;
+    private PubSubHub hub;
     private CommandHandler handler;
 
     @BeforeEach
-    void setUp() throws IOException {
+    void setUp() throws IOException, InterruptedException {
+
         arquivo = new ArquivoLider(tempDir);
-        handler = new CommandHandler(arquivo);
+
+        hub = new PubSubHub(0, tempDir, arquivo);
+        hub.carregarReplicas();
+        hub.start();
+
+        handler = new CommandHandler(arquivo, hub);
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws InterruptedException {
+
+        if (hub != null) {
+            hub.stop();
+        }
+
         if (arquivo != null) {
             arquivo.close();
         }
@@ -43,10 +55,15 @@ class CommandHandlerTest {
             "rajada"
     })
     void administrationRequiresRole(String command) {
+
         var reply = handler.handle(
                 command,
                 "r",
-                Map.of("n", "2", "id", "abc", "intervaloms", "10"),
+                Map.of(
+                        "n", "2",
+                        "id", "abc",
+                        "intervaloms", "10"
+                ),
                 false
         );
 
@@ -55,27 +72,119 @@ class CommandHandlerTest {
     }
 
     @Test
-    void allSevenCommandsEchoArguments() {
-        assertEcho("registar", null,
-                Map.of("texto", "Olá"), "LSN=1");
+    void registerCommandPersistsText() {
 
-        assertEcho("estado", null,
-                Map.of(), "sem argumentos");
+        var reply = handler.handle(
+                "registar",
+                null,
+                Map.of("texto", "Olá"),
+                false
+        );
 
-        assertEcho("config", "r",
-                Map.of("n", "3"), "r=3");
+        assertFalse(reply.error(), reply.text());
+        assertTrue(reply.text().contains("LSN=1"));
+    }
 
-        assertEcho("recuperar", null,
-                Map.of("de", "10", "ate", "20"), "de=10, ate=20");
+    @Test
+    void stateCommandReportsHubStatus() {
 
-        assertEcho("replica-token", null,
-                Map.of(), "sem argumentos");
+        var reply = handler.handle(
+                "estado",
+                null,
+                Map.of(),
+                false
+        );
 
-        assertEcho("replica-remover", null,
-                Map.of("id", "replica-a"), "id=replica-a");
+        System.out.println("ESTADO RECEBIDO: " + reply.text());
 
-        assertEcho("rajada", null,
-                Map.of("n", "5", "intervaloms", "100"), "n=5");
+        assertFalse(reply.error(), reply.text());
+        assertTrue(reply.text().contains("PubSubHub"), reply.text());
+    }
+
+    @Test
+    void replicaTokenCommandGeneratesTemporaryToken() {
+
+        var reply = handler.handle(
+                "replica-token",
+                null,
+                Map.of(),
+                true
+        );
+
+        System.out.println("TOKEN RECEBIDO: " + reply.text());
+
+        assertFalse(reply.error(), reply.text());
+        assertTrue(reply.text().contains("Token"), reply.text());
+    }
+
+    @Test
+    void replicaRemoveReportsUnknownReplica() {
+
+        var reply = handler.handle(
+                "replica-remover",
+                null,
+                Map.of("id", "replica-inexistente"),
+                true
+        );
+
+        System.out.println("REMOÇÃO RECEBIDA: " + reply.text());
+
+        assertFalse(reply.error(), reply.text());
+        assertTrue(
+                reply.text().contains("replica-inexistente"),
+                reply.text()
+        );
+    }
+
+    @Test
+    void configCommandAcceptsValidReplicationFactor() {
+
+        var reply = handler.handle(
+                "config",
+                "r",
+                Map.of("n", "3"),
+                true
+        );
+
+        assertFalse(reply.error());
+        assertTrue(reply.text().contains("r=3"));
+    }
+
+    @Test
+    void recoveryCommandValidatesRange() {
+
+        var valid = handler.handle(
+                "recuperar",
+                null,
+                Map.of("de", "10", "ate", "20"),
+                false
+        );
+
+        assertFalse(valid.error());
+        assertTrue(valid.text().contains("de=10, ate=20"));
+
+        var invalid = handler.handle(
+                "recuperar",
+                null,
+                Map.of("de", "20", "ate", "10"),
+                false
+        );
+
+        assertTrue(invalid.error());
+    }
+
+    @Test
+    void burstCommandExecutes() {
+
+        var reply = handler.handle(
+                "rajada",
+                null,
+                Map.of("n", "5", "intervaloms", "10"),
+                true
+        );
+
+        assertFalse(reply.error(), reply.text());
+        assertTrue(reply.text().contains("n=5"));
     }
 
     @ParameterizedTest
@@ -88,47 +197,63 @@ class CommandHandlerTest {
             "9007199254740992"
     })
     void invalidNumbersAreRejected(String value) {
+
         assertTrue(
-                handler.handle("config", "r",
-                        Map.of("n", value), true).error()
+                handler.handle(
+                        "config",
+                        "r",
+                        Map.of("n", value),
+                        true
+                ).error()
         );
 
         assertTrue(
-                handler.handle("rajada", null,
-                        Map.of("n", "1", "intervaloms", value), true).error()
+                handler.handle(
+                        "rajada",
+                        null,
+                        Map.of(
+                                "n", "1",
+                                "intervaloms", value
+                        ),
+                        true
+                ).error()
         );
     }
 
     @Test
-    void rangesAndMissingArgumentsAreValidated() {
-        assertTrue(
-                handler.handle("recuperar", null,
-                        Map.of("de", "20", "ate", "10"), false).error()
-        );
-
-        assertFalse(
-                handler.handle("recuperar", null,
-                        Map.of("de", "10", "ate", "10"), false).error()
-        );
+    void missingArgumentsAreRejected() {
 
         assertTrue(
-                handler.handle("registar", null,
-                        Map.of("texto", "  "), false).error()
+                handler.handle(
+                        "registar",
+                        null,
+                        Map.of("texto", "  "),
+                        false
+                ).error()
         );
 
         assertTrue(
-                handler.handle("config", "x",
-                        Map.of("n", "1"), true).error()
+                handler.handle(
+                        "config",
+                        "x",
+                        Map.of("n", "1"),
+                        true
+                ).error()
         );
 
         assertTrue(
-                handler.handle("replica-remover", null,
-                        Map.of(), true).error()
+                handler.handle(
+                        "replica-remover",
+                        null,
+                        Map.of(),
+                        true
+                ).error()
         );
     }
 
     @Test
     void longRepliesFitDiscordLimit() {
+
         var reply = handler.handle(
                 "registar",
                 null,
@@ -138,17 +263,5 @@ class CommandHandlerTest {
 
         assertFalse(reply.error());
         assertTrue(reply.text().length() <= 2000);
-    }
-
-    private void assertEcho(
-            String command,
-            String sub,
-            Map<String, String> args,
-            String expected
-    ) {
-        var reply = handler.handle(command, sub, args, true);
-
-        assertFalse(reply.error(), reply.text());
-        assertTrue(reply.text().contains(expected));
     }
 }

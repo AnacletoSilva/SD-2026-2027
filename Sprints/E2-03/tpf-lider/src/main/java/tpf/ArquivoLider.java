@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 public final class ArquivoLider implements AutoCloseable {
     private static final DateTimeFormatter UTC = DateTimeFormatter.ISO_INSTANT;
@@ -28,6 +29,8 @@ public final class ArquivoLider implements AutoCloseable {
     private final Path sealed;
     private final byte[] masterKey;
     private final ScheduledExecutorService scheduler;
+    private final Catalog catalog;
+    private volatile Consumer<String> chunkSealedHandler;
 
     private long nextLsn;
     private final List<Registo> open = new ArrayList<>();
@@ -35,19 +38,35 @@ public final class ArquivoLider implements AutoCloseable {
     private ScheduledFuture<?> timer;
 
     public ArquivoLider(Path base) throws IOException {
-        this.base = base.toAbsolutePath();
-        this.log = base.resolve("registos.log");
-        this.events = base.resolve("eventos-lider.txt");
-        this.sealed = base.resolve("selados");
-        Files.createDirectories(base);
-        Files.createDirectories(sealed);
-        this.masterKey = Wire.loadOrCreateMasterKey(base.resolve("master.key"));
+        this.base = base.toAbsolutePath().normalize();
+        this.log = this.base.resolve("registos.log");
+        this.events = this.base.resolve("eventos-lider.txt");
+        this.sealed = this.base.resolve("selados");
+
+        Files.createDirectories(this.base);
+        Files.createDirectories(this.sealed);
+
+        this.masterKey = Wire.loadOrCreateMasterKey(
+                this.base.resolve("master.key")
+        );
+
+        this.catalog = new Catalog(this.base.resolve("catalogo.txt"));
+
         this.scheduler = Executors.newScheduledThreadPool(1, r -> {
             Thread t = new Thread(r, "chunk-selagem");
             t.setDaemon(true);
             return t;
         });
+
         this.nextLsn = readLastLsn() + 1;
+    }
+
+    public Catalog getCatalog() {
+        return catalog;
+    }
+
+    public void setChunkSealedHandler(Consumer<String> handler) {
+        this.chunkSealedHandler = handler;
     }
 
     public synchronized long registar(String autor, String canal, String texto) throws IOException {
@@ -73,6 +92,10 @@ public final class ArquivoLider implements AutoCloseable {
 
         if (openSerializedEstimate() >= Wire.CHUNK_MAX_BYTES) sealOpenChunk();
         return lsn;
+    }
+
+    public void registarEvento(String type, String operation, String id, String detail) throws IOException {
+        event(type, operation + ";" + id + ";" + detail);
     }
 
     public synchronized int rajada(int n, int intervaloMs, String autor) throws IOException {
@@ -125,33 +148,90 @@ public final class ArquivoLider implements AutoCloseable {
         }
     }
 
+
     private synchronized void sealOpenChunk() {
         if (open.isEmpty()) return;
-        if (timer != null) timer.cancel(false);
+
+        if (timer != null) {
+            timer.cancel(false);
+            timer = null;
+        }
 
         List<Registo> records = new ArrayList<>(open);
-        open.clear();
-        firstRecord = null;
 
         try {
+            // 1. Serializar e cifrar os registos
             byte[] plaintext = Chunk.serialize(records, Wire.PAD_BYTES);
             Sealed sealedChunk = ChunkCrypto.seal(plaintext, masterKey);
-            Path bin = sealed.resolve(sealedChunk.chunkId() + ".bin");
-            Files.write(bin, sealedChunk.ciphertext());
 
-            String hdr = sealedChunk.keyVersion() + ";"
-                    + Base64.getEncoder().encodeToString(sealedChunk.salt()) + ";"
-                    + Base64.getEncoder().encodeToString(sealedChunk.nonce());
-            Files.writeString(sealed.resolve(sealedChunk.chunkId() + ".hdr"), hdr,
-                    StandardCharsets.US_ASCII);
+            String chunkId = sealedChunk.chunkId();
 
-            event("SELADO", "chunkId=" + sealedChunk.chunkId()
-                    + ";lsn=" + records.get(0).lsn() + "-" + records.get(records.size() - 1).lsn()
-                    + ";tamanho=" + plaintext.length);
+            // 2. Preparar os ficheiros do chunk
+            Path bin = sealed.resolve(chunkId + ".bin");
+            Path hdr = sealed.resolve(chunkId + ".hdr");
+
+            byte[] header = (
+                    sealedChunk.keyVersion() + ";"
+                            + Base64.getEncoder().encodeToString(sealedChunk.salt()) + ";"
+                            + Base64.getEncoder().encodeToString(sealedChunk.nonce())
+            ).getBytes(StandardCharsets.US_ASCII);
+
+            // 3. Persistir os ficheiros atomicamente
+            AtomicFileWriter.writeAtomically(
+                    bin,
+                    sealedChunk.ciphertext()
+            );
+
+            AtomicFileWriter.writeAtomically(
+                    hdr,
+                    header
+            );
+
+            // 4. Registar o chunk no catálogo
+            long lsnDe = records.get(0).lsn();
+            long lsnAte = records.get(records.size() - 1).lsn();
+
+            catalog.adicionar(
+                    chunkId,
+                    lsnDe,
+                    lsnAte,
+                    sealedChunk.ciphertext().length
+            );
+
+            // 5. Só depois de persistir os ficheiros e o catálogo
+            //    remover os registos da memória
+            open.clear();
+            firstRecord = null;
+
+            // 6. Registar o evento de selagem
+            event("SELADO",
+                    "chunkId=" + chunkId
+                            + ";lsn=" + lsnDe + "-" + lsnAte
+                            + ";tamanho=" + sealedChunk.ciphertext().length
+                            + ";estado=SELADO");
+
+            // Notificar o coordenador depois de os ficheiros e catálogo
+            // estarem persistidos e os registos removidos da memória.
+            Consumer<String> handler = chunkSealedHandler;
+
+            if (handler != null) {
+                try {
+                    handler.accept(chunkId);
+                } catch (RuntimeException e) {
+                    event("ERRO_REPLICACAO",
+                            "chunkId=" + chunkId
+                                    + ";erro=" + e.getClass().getSimpleName());
+                }
+            }
+
         } catch (IOException | GeneralSecurityException e) {
-            throw new IllegalStateException("Falha ao selar chunk.", e);
+            throw new IllegalStateException(
+                    "Falha ao selar ou catalogar chunk.",
+                    e
+            );
         }
     }
+
 
     private void event(String type, String detail) throws IOException {
         String line = UTC.format(Instant.now().atOffset(ZoneOffset.UTC)) + ";" + type + ";" + detail

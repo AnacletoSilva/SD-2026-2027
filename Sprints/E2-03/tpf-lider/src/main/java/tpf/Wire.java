@@ -69,6 +69,26 @@ public final class Wire {
         return R / 2 + 1;
     }
 
+    static {
+        if (W_MIN > R) {
+            throw new IllegalArgumentException(
+                    "W_MIN não pode ser superior a R."
+            );
+        }
+
+        if (SUSPEITA_MS >= MORTA_MS) {
+            throw new IllegalArgumentException(
+                    "SUSPEITA_MS deve ser inferior a MORTA_MS."
+            );
+        }
+
+        if (BACKOFF_MIN_MS > BACKOFF_MAX_MS) {
+            throw new IllegalArgumentException(
+                    "BACKOFF_MIN_MS não pode ser superior a BACKOFF_MAX_MS."
+            );
+        }
+    }
+
     // Número mínimo de ACKs necessários
     public static int acksNecessarios() {
         return Math.max(W_MIN, maioria());
