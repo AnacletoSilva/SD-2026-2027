@@ -41,10 +41,15 @@ public final class ReplicaRegistry {
         private long usados;
         private long reservados;
         private long confirmadosPendentes;
+        private boolean recebeuHeartbeat = false;
+
+        private final Set<String> chunks = new HashSet<>();
 
         private ReplicaInfo(String id) {
             this.id = id;
             this.heartbeat = new HeartbeatMonitor();
+
+
         }
 
         private ReplicaSnapshot snapshot() {
@@ -56,6 +61,108 @@ public final class ReplicaRegistry {
                     reservados,
                     confirmadosPendentes,
                     heartbeat.getUltimoHeartbeat()
+            );
+        }
+    }
+
+    public synchronized void registarReplica(String id) {
+        validarId(id);
+        replicas.computeIfAbsent(id, ReplicaInfo::new);
+    }
+
+    /**
+     * Atualiza o inventário de chunks de uma réplica autenticada.
+     */
+    public synchronized void atualizarInventario(
+            String id,
+            Set<String> chunks
+    ) {
+        validarId(id);
+
+        if (chunks == null) {
+            throw new IllegalArgumentException("Inventário inválido.");
+        }
+
+        ReplicaInfo replica = replicas.get(id);
+
+        if (replica == null) {
+            throw new IllegalArgumentException(
+                    "Réplica desconhecida: " + id
+            );
+        }
+
+        for (String chunkId : chunks) {
+            if (chunkId == null || !chunkId.matches("[0-9a-f]{64}")) {
+                throw new IllegalArgumentException(
+                        "Identificador de chunk inválido."
+                );
+            }
+        }
+
+        replica.chunks.clear();
+        replica.chunks.addAll(chunks);
+    }
+
+    /**
+     * Devolve uma cópia do inventário de uma réplica.
+     */
+    public synchronized Set<String> obterInventario(String id) {
+        ReplicaInfo replica = replicas.get(id);
+
+        if (replica == null) {
+            return Set.of();
+        }
+
+        return Set.copyOf(replica.chunks);
+    }
+
+    /**
+     * Adiciona um chunk ao inventário de uma réplica.
+     */
+    public synchronized void adicionarChunkInventario(
+            String id,
+            String chunkId
+    ) {
+        validarId(id);
+        validarChunkId(chunkId);
+
+        ReplicaInfo replica = replicas.get(id);
+
+        if (replica == null) {
+            throw new IllegalArgumentException(
+                    "Réplica desconhecida: " + id
+            );
+        }
+
+        replica.chunks.add(chunkId);
+    }
+
+    /**
+     * Remove um chunk do inventário de uma réplica.
+     * Utilizado para reverter uma atualização.
+     */
+    public synchronized void removerChunkInventario(
+            String id,
+            String chunkId
+    ) {
+        validarId(id);
+        validarChunkId(chunkId);
+
+        ReplicaInfo replica = replicas.get(id);
+
+        if (replica == null) {
+            throw new IllegalArgumentException(
+                    "Réplica desconhecida: " + id
+            );
+        }
+
+        replica.chunks.remove(chunkId);
+    }
+
+    private static void validarChunkId(String chunkId) {
+        if (chunkId == null || !chunkId.matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException(
+                    "Identificador de chunk inválido."
             );
         }
     }
@@ -96,14 +203,18 @@ public final class ReplicaRegistry {
         replica.usados = usados;
         replica.quota = quota;
 
-        // O heartbeat atualiza a utilização real reportada
-        // e reconcilia as confirmações anteriores.
+        // O primeiro heartbeat inicializa a réplica.
+        // Não deve ser interpretado como recuperação.
+        boolean primeiroHeartbeat = !replica.recebeuHeartbeat;
+
         replica.confirmadosPendentes = 0;
 
         HeartbeatMonitor.Transicao transicao =
                 replica.heartbeat.onHeartbeat(agora);
 
-        if (transicao == null) {
+        replica.recebeuHeartbeat = true;
+
+        if (primeiroHeartbeat || transicao == null) {
             return null;
         }
 

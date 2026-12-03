@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 
 import net.dv8tion.jda.api.JDABuilder;
 import net.dv8tion.jda.api.entities.Guild;
@@ -88,7 +89,7 @@ public final class LeaderBot extends ListenerAdapter {
 
         this.hub.setLeaderMessageHandler(this::processarMensagemReplica);
 
-        this.handler = new CommandHandler(arquivo, hub);
+        this.handler = new CommandHandler(arquivo, hub, registry);
     }
 
     private void processarMensagemReplica(String replicaId, String mensagem) {
@@ -103,7 +104,29 @@ public final class LeaderBot extends ListenerAdapter {
 
         if (mensagem.startsWith("ACK;")) {
             try {
-                replicationCoordinator.processarMensagem(replicaId, mensagem);
+                boolean aceite =
+                        replicationCoordinator.processarMensagem(
+                                replicaId,
+                                mensagem
+                        );
+
+                String[] partes = mensagem.split(";", -1);
+                String chunkId = partes.length > 2
+                        ? partes[2]
+                        : "desconhecido";
+
+                if (aceite) {
+                    System.out.println(
+                            "ACK aceite de " + replicaId
+                                    + " para o chunk " + chunkId
+                    );
+                } else {
+                    System.err.println(
+                            "ACK rejeitado de " + replicaId
+                                    + " para o chunk " + chunkId
+                    );
+                }
+
             } catch (IOException e) {
                 throw new IllegalStateException(
                         "Erro ao processar ACK da réplica " + replicaId,
@@ -113,9 +136,64 @@ public final class LeaderBot extends ListenerAdapter {
             return;
         }
 
+        if (mensagem.startsWith("INVENTARIO;")) {
+            processarInventario(replicaId, mensagem);
+            return;
+        }
+
         System.err.println(
                 "Mensagem desconhecida da réplica " + replicaId + ": " + mensagem
         );
+    }
+
+
+    private void processarInventario(
+            String replicaId,
+            String mensagem
+    ) {
+        try {
+            String[] partes = mensagem.split(";", -1);
+
+            if (partes.length != 3) {
+                throw new IllegalArgumentException(
+                        "Formato INVENTARIO inválido."
+                );
+            }
+
+            String idDeclarado = partes[1];
+
+            if (!replicaId.equals(idDeclarado)) {
+                throw new IllegalArgumentException(
+                        "ID do inventário não corresponde à sessão autenticada."
+                );
+            }
+
+            Set<String> chunks = new java.util.HashSet<>();
+
+            if (!partes[2].isEmpty()) {
+                for (String chunkId : partes[2].split(",", -1)) {
+                    if (!chunks.add(chunkId)) {
+                        throw new IllegalArgumentException(
+                                "Chunk duplicado no inventário."
+                        );
+                    }
+                }
+            }
+
+            registry.registarReplica(replicaId);
+            registry.atualizarInventario(replicaId, chunks);
+
+            System.out.println(
+                    "Inventário recebido de " + replicaId
+                            + ": " + chunks.size() + " chunks."
+            );
+
+        } catch (IllegalArgumentException e) {
+            System.err.println(
+                    "Inventário rejeitado de " + replicaId
+                            + ": " + e.getMessage()
+            );
+        }
     }
 
     /**

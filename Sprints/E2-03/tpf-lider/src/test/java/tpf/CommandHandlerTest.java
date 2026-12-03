@@ -22,6 +22,7 @@ class CommandHandlerTest {
     private ArquivoLider arquivo;
     private PubSubHub hub;
     private CommandHandler handler;
+    private ReplicaRegistry registry;
 
     @BeforeEach
     void setUp() throws IOException, InterruptedException {
@@ -32,7 +33,10 @@ class CommandHandlerTest {
         hub.carregarReplicas();
         hub.start();
 
-        handler = new CommandHandler(arquivo, hub);
+        handler = new CommandHandler(arquivo, hub, new ReplicaRegistry());
+
+        registry = new ReplicaRegistry();
+        handler = new CommandHandler(arquivo, hub, registry);
     }
 
     @AfterEach
@@ -86,7 +90,9 @@ class CommandHandlerTest {
     }
 
     @Test
-    void stateCommandReportsHubStatus() {
+    void stateCommandReportsReplicaAndCatalogStatus() {
+
+        registry.onHeartbeat("replica-1", 100, 1_000_000);
 
         var reply = handler.handle(
                 "estado",
@@ -95,10 +101,15 @@ class CommandHandlerTest {
                 false
         );
 
-        System.out.println("ESTADO RECEBIDO: " + reply.text());
-
         assertFalse(reply.error(), reply.text());
-        assertTrue(reply.text().contains("PubSubHub"), reply.text());
+
+        assertTrue(reply.text().contains("ESTADO DO LÍDER"));
+        assertTrue(reply.text().contains("Réplicas"));
+        assertTrue(reply.text().contains("Vivas: 1"));
+        assertTrue(reply.text().contains("replica-1"));
+        assertTrue(reply.text().contains("Catálogo de chunks"));
+        assertTrue(reply.text().contains("Selados: 0"));
+        assertTrue(reply.text().contains("Duráveis: 0"));
     }
 
     @Test
@@ -111,7 +122,7 @@ class CommandHandlerTest {
                 true
         );
 
-        System.out.println("TOKEN RECEBIDO: " + reply.text());
+        System.out.println("Comando de geração de token executado.");
 
         assertFalse(reply.error(), reply.text());
         assertTrue(reply.text().contains("Token"), reply.text());

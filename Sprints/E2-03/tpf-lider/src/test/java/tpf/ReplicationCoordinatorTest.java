@@ -27,7 +27,7 @@ class ReplicationCoordinatorTest {
     private ReplicationCoordinator coordinator;
 
     private Path sealedDirectory;
-    private static final String CHUNK_ID = "chunk-teste-001";
+    private static final String CHUNK_ID = "a".repeat(64);
     private static final long TAMANHO = 128;
 
     @BeforeEach
@@ -165,7 +165,7 @@ class ReplicationCoordinatorTest {
 
         boolean resultado = coordinator.processarMensagem(
                 replicaId,
-                "ACK;" + CHUNK_ID + ";" + CHUNK_ID
+                "ACK;" + replicaId + ";" + CHUNK_ID + ";" + CHUNK_ID
         );
 
         assertTrue(resultado);
@@ -190,7 +190,7 @@ class ReplicationCoordinatorTest {
 
         boolean resultado = coordinator.processarMensagem(
                 replicaId,
-                "ACK;" + CHUNK_ID + ";hash-incorreto"
+                "ACK;" + replicaId + ";" + CHUNK_ID + ";hash-incorreto"
         );
 
         assertFalse(resultado);
@@ -210,7 +210,7 @@ class ReplicationCoordinatorTest {
 
         boolean resultado = coordinator.processarMensagem(
                 "replica-desconhecida",
-                "ACK;" + CHUNK_ID + ";" + CHUNK_ID
+                "ACK;replica-desconhecida;" + CHUNK_ID + ";" + CHUNK_ID
         );
 
         assertFalse(resultado);
@@ -225,7 +225,7 @@ class ReplicationCoordinatorTest {
 
         String replicaId = enviadas.get(0);
 
-        String ack = "ACK;" + CHUNK_ID + ";" + CHUNK_ID;
+        String ack = "ACK;" + replicaId + ";" + CHUNK_ID + ";" + CHUNK_ID;
 
         assertTrue(
                 coordinator.processarMensagem(replicaId, ack)
@@ -243,7 +243,7 @@ class ReplicationCoordinatorTest {
 
         boolean resultado = coordinator.processarMensagem(
                 "replica-1",
-                "ACK;" + CHUNK_ID + ";" + CHUNK_ID
+                "ACK;replica-1;" + CHUNK_ID + ";" + CHUNK_ID
         );
 
         assertFalse(resultado);
@@ -266,7 +266,7 @@ class ReplicationCoordinatorTest {
         Files.delete(catalogPath);
         Files.createDirectory(catalogPath);
 
-        String ack = "ACK;" + CHUNK_ID + ";" + CHUNK_ID;
+        String ack = "ACK;" + replicaId + ";" + CHUNK_ID + ";" + CHUNK_ID;
 
         assertThrows(
                 IOException.class,
@@ -355,7 +355,7 @@ class ReplicationCoordinatorTest {
             assertTrue(
                     coordinator.processarMensagem(
                             replicaId,
-                            "ACK;" + CHUNK_ID + ";" + CHUNK_ID
+                            "ACK;" + replicaId + ";" + CHUNK_ID + ";" + CHUNK_ID
                     )
             );
         }

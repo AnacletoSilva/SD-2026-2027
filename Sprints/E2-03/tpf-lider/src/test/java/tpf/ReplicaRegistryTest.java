@@ -17,11 +17,17 @@ class ReplicaRegistryTest {
         ReplicaRegistry.EstadoReplica transition =
                 registry.onHeartbeat("replica-1", 100, 1_000_000, 1000);
 
-        assertNotNull(transition);
-        assertEquals(HeartbeatMonitor.Estado.MORTA, transition.anterior());
-        assertEquals(HeartbeatMonitor.Estado.VIVA, transition.atual());
+        assertNull(transition);
 
         var replica = registry.obterReplica("replica-1");
+
+        assertNotNull(replica);
+        assertEquals(100, replica.usados());
+        assertEquals(1_000_000, replica.quota());
+        assertEquals(
+                HeartbeatMonitor.Estado.VIVA,
+                replica.estado()
+        );
 
         assertEquals(100, replica.usados());
         assertEquals(1_000_000, replica.quota());

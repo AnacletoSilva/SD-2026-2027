@@ -44,14 +44,21 @@ public final class HeartbeatService {
 
         String[] partes = mensagem.split(";", -1);
 
-        if (partes.length != 3 || !"HB".equals(partes[0])) {
+        if (partes.length != 4 || !"HB".equals(partes[0])) {
             registarErro(replicaId, "MENSAGEM_INVALIDA");
             return;
         }
 
+        // O ID declarado na mensagem tem de corresponder
+        // à identidade autenticada pelo PubSubHub.
+        if (!replicaId.equals(partes[1])) {
+            registarErro(replicaId, "ID_HEARTBEAT_DIVERGENTE");
+            return;
+        }
+
         try {
-            long usados = Long.parseLong(partes[1]);
-            long quota = Long.parseLong(partes[2]);
+            long usados = Long.parseLong(partes[2]);
+            long quota = Long.parseLong(partes[3]);
 
             ReplicaRegistry.EstadoReplica transicao =
                     registry.onHeartbeat(replicaId, usados, quota);
@@ -62,16 +69,11 @@ public final class HeartbeatService {
                     "usados=" + usados + ";quota=" + quota
             );
 
-            // Registar também transições provocadas pela chegada do heartbeat.
             if (transicao != null) {
                 String detalhe =
                         transicao.anterior() + " -> " + transicao.atual();
 
-                registarEvento(
-                        "ESTADO",
-                        replicaId,
-                        detalhe
-                );
+                registarEvento("ESTADO", replicaId, detalhe);
 
                 System.out.println(
                         "Réplica " + replicaId + ": " + detalhe

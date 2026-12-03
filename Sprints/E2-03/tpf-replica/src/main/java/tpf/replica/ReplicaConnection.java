@@ -25,6 +25,7 @@ public final class ReplicaConnection extends WebSocketClient {
     private final CountDownLatch closed = new CountDownLatch(1);
     private final HeartbeatPublisher heartbeatPublisher;
     private final ReplicaStorage storage;
+    private final ReplicaEventLogger eventLogger;
 
     private volatile boolean authenticated = false;
 
@@ -34,16 +35,19 @@ public final class ReplicaConnection extends WebSocketClient {
             URI serverUri,
             ReplicaIdentity identity,
             String token,
-            Path dataDirectory
+            Path dataDirectory,
+            long quotaBytes,
+            ReplicaEventLogger eventLogger
     ) {
         super(serverUri);
+        this.eventLogger = eventLogger;
 
         this.identity = identity;
         this.token = token;
         this.registrationFile = dataDirectory.resolve("registered.flag");
 
         try {
-            this.storage = new ReplicaStorage(dataDirectory);
+            this.storage = new ReplicaStorage(dataDirectory, quotaBytes);
         } catch (IOException e) {
             throw new IllegalStateException(
                     "Não foi possível inicializar o armazenamento da réplica.",
@@ -60,12 +64,26 @@ public final class ReplicaConnection extends WebSocketClient {
                         throw new UncheckedIOException(e);
                     }
                 },
-                8L * 1024 * 1024
+                quotaBytes
         );
 
 
     }
 
+    public String getReplicaId() {
+        return identity.getId();
+    }
+
+    private void registarEvento(String evento) {
+        try {
+            eventLogger.registar(evento);
+        } catch (IOException e) {
+            System.err.println(
+                    "Não foi possível registar o evento "
+                            + evento + ": " + e.getMessage()
+            );
+        }
+    }
 
 
     @Override
@@ -169,12 +187,17 @@ public final class ReplicaConnection extends WebSocketClient {
             guardarRegisto();
             authenticated = true;
 
+            registarEvento("LIGADO");
+
             System.out.println(
                     "Réplica autenticada: " + identity.getId()
             );
 
             send("SUB;tpf-r-" + identity.getId());
             send("SUB;tpf-ctl");
+
+            publicarInventario();
+
             heartbeatPublisher.iniciar();
 
         } catch (IOException e) {
@@ -183,6 +206,23 @@ public final class ReplicaConnection extends WebSocketClient {
             );
             close();
         }
+    }
+
+    private void publicarInventario() throws IOException {
+        var chunks = storage.listarChunks();
+
+        String lista = String.join(",", chunks);
+
+        publicarParaLider(
+                "INVENTARIO;"
+                        + identity.getId()
+                        + ";"
+                        + lista
+        );
+
+        System.out.println(
+                "Inventário enviado: " + chunks.size() + " chunks."
+        );
     }
 
     private void guardarRegisto() throws IOException {
@@ -267,12 +307,14 @@ public final class ReplicaConnection extends WebSocketClient {
         try {
             String chunkId = storage.armazenar(payload);
 
+            registarEvento("STORE " + chunkId);
+
             System.out.println(
                     "Chunk armazenado com sucesso: " + chunkId
             );
 
             publicarParaLider(
-                    "ACK;" + chunkId + ";" + chunkId
+                    "ACK;" + identity.getId() + ";" + chunkId + ";" + chunkId
             );
 
             System.out.println(
@@ -280,8 +322,19 @@ public final class ReplicaConnection extends WebSocketClient {
             );
 
         } catch (IllegalArgumentException | IOException e) {
+
+            String mensagemErro = e.getMessage() == null
+                    ? "Erro desconhecido"
+                    : e.getMessage();
+
+            if (mensagemErro.startsWith("QUOTA:")) {
+                registarEvento("QUOTA");
+            } else {
+                registarEvento("ERRO " + mensagemErro);
+            }
+
             System.err.println(
-                    "STORE rejeitado: " + e.getMessage()
+                    "STORE rejeitado: " + mensagemErro
             );
         }
     }
@@ -313,7 +366,12 @@ public final class ReplicaConnection extends WebSocketClient {
             String reason,
             boolean remote
     ) {
+        boolean estavaAutenticada = authenticated;
         authenticated = false;
+
+        if (estavaAutenticada) {
+            registarEvento("DESLIGADO");
+        }
 
         System.out.println(
                 "Ligação encerrada. Código: " + code
@@ -324,12 +382,25 @@ public final class ReplicaConnection extends WebSocketClient {
         closed.countDown();
     }
 
+
     @Override
     public void onError(Exception ex) {
+        registarEvento(
+                "ERRO WebSocket: "
+                        + (ex.getMessage() == null
+                        ? "erro desconhecido"
+                        : ex.getMessage())
+        );
+
         System.err.println(
                 "Erro WebSocket: " + ex.getMessage()
         );
+
+        authenticated = false;
+        heartbeatPublisher.close();
+        closed.countDown();
     }
+
 
     public void awaitClose() throws InterruptedException {
         closed.await();

@@ -9,13 +9,32 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Set;
+import java.util.TreeSet;
 
 public final class ReplicaStorage {
 
     private final Path chunksDirectory;
+    private final long quotaBytes;
 
-    public ReplicaStorage(Path dataDirectory) throws IOException {
+    public long getQuotaBytes() {
+        return quotaBytes;
+    }
+
+    public ReplicaStorage(Path dataDirectory, long quotaBytes)
+            throws IOException {
+
+        if (dataDirectory == null) {
+            throw new IllegalArgumentException("Diretório inválido.");
+        }
+
+        if (quotaBytes <= 0) {
+            throw new IllegalArgumentException("A quota tem de ser positiva.");
+        }
+
         this.chunksDirectory = dataDirectory.resolve("chunks");
+        this.quotaBytes = quotaBytes;
+
         Files.createDirectories(chunksDirectory);
     }
 
@@ -103,11 +122,39 @@ public final class ReplicaStorage {
             throw new IOException("Já existe um chunk com conteúdo diferente: " + chunkId);
         }
 
-        Path temporaryBin = Files.createTempFile(chunksDirectory, "chunk-", ".tmp");
-        Path temporaryHdr = Files.createTempFile(chunksDirectory, "header-", ".tmp");
+        // Verificar a quota antes de persistir o chunk.
+        long usados = getEspacoUsadoBytes();
+        long tamanhoHeader = header.getBytes(StandardCharsets.US_ASCII).length;
+        long tamanhoNecessario;
+
+        try {
+            tamanhoNecessario = Math.addExact(ciphertext.length, tamanhoHeader);
+            long total = Math.addExact(usados, tamanhoNecessario);
+
+            if (total > quotaBytes) {
+                throw new IllegalArgumentException(
+                        "QUOTA: armazenamento insuficiente. Usados="
+                                + usados + ", necessário=" + tamanhoNecessario
+                                + ", quota=" + quotaBytes
+                );
+            }
+        } catch (ArithmeticException e) {
+            throw new IOException("Overflow ao calcular espaço de armazenamento.", e);
+        }
+
+        Path temporaryBin = Files.createTempFile(
+                chunksDirectory, "chunk-", ".tmp"
+        );
+
+        Path temporaryHdr = Files.createTempFile(
+                chunksDirectory, "header-", ".tmp"
+        );
+
+        boolean binPersistido = false;
 
         try {
             Files.write(temporaryBin, ciphertext);
+
             Files.writeString(
                     temporaryHdr,
                     header,
@@ -115,7 +162,22 @@ public final class ReplicaStorage {
             );
 
             moverAtomico(temporaryBin, bin);
+            binPersistido = true;
+
             moverAtomico(temporaryHdr, hdr);
+
+        } catch (IOException | RuntimeException e) {
+
+            // Evitar deixar um .bin órfão se a escrita do .hdr falhar.
+            if (binPersistido) {
+                try {
+                    Files.deleteIfExists(bin);
+                } catch (IOException cleanupError) {
+                    e.addSuppressed(cleanupError);
+                }
+            }
+
+            throw e;
 
         } finally {
             Files.deleteIfExists(temporaryBin);
@@ -123,6 +185,38 @@ public final class ReplicaStorage {
         }
 
         return chunkId;
+    }
+
+    /**
+     * Lista chunks que possuem os dois ficheiros persistidos.
+     */
+    public synchronized Set<String> listarChunks() throws IOException {
+        Set<String> chunks = new TreeSet<>();
+
+        try (var ficheiros = Files.list(chunksDirectory)) {
+            for (Path ficheiro : ficheiros.toList()) {
+
+                String nome = ficheiro.getFileName().toString();
+
+                if (!nome.endsWith(".bin") || !Files.isRegularFile(ficheiro)) {
+                    continue;
+                }
+
+                String chunkId = nome.substring(0, nome.length() - 4);
+
+                if (!chunkId.matches("[0-9a-f]{64}")) {
+                    continue;
+                }
+
+                Path header = chunksDirectory.resolve(chunkId + ".hdr");
+
+                if (Files.isRegularFile(header)) {
+                    chunks.add(chunkId);
+                }
+            }
+        }
+
+        return Set.copyOf(chunks);
     }
 
     private static void moverAtomico(Path origem, Path destino)

@@ -230,13 +230,20 @@ public final class ReplicationCoordinator implements AutoCloseable {
 
         String[] partes = mensagem.split(";", -1);
 
-        if (partes.length != 3 || !"ACK".equals(partes[0])) {
+        if (partes.length != 4 || !"ACK".equals(partes[0])) {
             return false;
         }
 
-        String chunkId = partes[1];
-        String hash = partes[2];
+        String idDeclarado = partes[1];
+        String chunkId = partes[2];
+        String hash = partes[3];
 
+        // O ID declarado tem de corresponder à ligação autenticada.
+        if (!replicaId.equals(idDeclarado)) {
+            return false;
+        }
+
+        // O hash recebido tem de corresponder ao identificador do chunk.
         if (!chunkId.equals(hash)) {
             return false;
         }
@@ -257,10 +264,20 @@ public final class ReplicationCoordinator implements AutoCloseable {
 
             registry.confirmarReserva(replicaId, tamanho);
 
+            boolean inventarioAtualizado = false;
+
             try {
+                registry.adicionarChunkInventario(replicaId, chunkId);
+                inventarioAtualizado = true;
+
                 catalog.confirmar(chunkId, replicaId);
 
             } catch (IOException | RuntimeException e) {
+
+                if (inventarioAtualizado) {
+                    registry.removerChunkInventario(replicaId, chunkId);
+                }
+
                 registry.reverterConfirmacao(replicaId, tamanho);
                 throw e;
             }

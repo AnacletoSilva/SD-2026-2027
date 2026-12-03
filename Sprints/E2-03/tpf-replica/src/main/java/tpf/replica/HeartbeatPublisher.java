@@ -63,7 +63,10 @@ public final class HeartbeatPublisher implements AutoCloseable {
                 return;
             }
 
-            String mensagem = "HB;" + usados + ";" + quotaBytes;
+            String mensagem = "HB;"
+                    + connection.getReplicaId() + ";"
+                    + usados + ";"
+                    + quotaBytes;
             connection.publicarParaLider(mensagem);
 
             System.out.println(

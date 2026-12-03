@@ -25,7 +25,7 @@ class HeartbeatServiceTest {
         try {
             service.processarMensagem(
                     "replica-1",
-                    "HB;1048576;8388608"
+                    "HB;replica-1;1048576;8388608"
             );
 
             List<ReplicaRegistry.ReplicaSnapshot> replicas =
@@ -56,7 +56,7 @@ class HeartbeatServiceTest {
         try {
             service.processarMensagem(
                     "replica-1",
-                    "HB;valor-invalido;8388608"
+                    "HB;replica-1;valor-invalido;8388608"
             );
 
             assertTrue(registry.listarReplicas().isEmpty());
