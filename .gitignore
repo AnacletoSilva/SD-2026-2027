@@ -10,3 +10,6 @@ token.txt
 master.key
 **/master.key
 out/
+dados-lider/
+dados-replica/
+dados-*/
