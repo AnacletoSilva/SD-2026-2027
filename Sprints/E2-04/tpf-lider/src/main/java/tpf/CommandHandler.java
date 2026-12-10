@@ -16,10 +16,6 @@ public final class CommandHandler {
     private final ReplicationConfig config;
     private final ReplicationCoordinator coordinator;
 
-    /**
-     * Limite do texto devolvido no campo principal da resposta.
-     * Abaixo do limite do Discord (2000) para deixar margem ao prefixo.
-     */
     private static final int LIMITE_TEXTO = 1800;
 
     public CommandHandler(
@@ -63,13 +59,6 @@ public final class CommandHandler {
     private static final Set<String> ADMIN =
             Set.of("config", "replica-token", "replica-remover", "rajada");
 
-    /**
-     * Resposta do handler.
-     * - text: o que vai no campo principal da mensagem Discord.
-     * - error: se é uma resposta de erro.
-     * - anexoNome/anexoConteudo: se não forem nulos, o LeaderBot envia
-     *   este conteúdo como ficheiro em vez de o incluir no texto.
-     */
     public record Reply(
             String text,
             boolean error,
@@ -89,22 +78,22 @@ public final class CommandHandler {
         if (ADMIN.contains(command) && !admin)
             return new Reply("Acesso recusado: é necessário o papel admin-arquivo.", true);
         try {
-            String details = switch (command) {
+            Reply reply = switch (command) {
                 case "registar" -> {
                     try {
                         long lsn = arquivo.registar("slash", "comando", required(args, "texto"));
-                        yield "LSN=" + lsn;
+                        yield new Reply("/registar recebido: LSN=" + lsn, false);
                     } catch (java.io.IOException e) {
                         throw new IllegalStateException("Falha ao persistir o registo.", e);
                     }
                 }
-                case "estado" -> obterEstado();
+                case "estado" -> new Reply(obterEstado(), false);
 
                 case "replica-token" -> {
                     String token = hub.gerarToken();
-                    yield "Token de registo (válido por "
+                    yield new Reply("/replica-token recebido: Token de registo (válido por "
                             + (Wire.TOKEN_VALIDADE_MS / 1000)
-                            + " segundos):\n`" + token + "`";
+                            + " segundos):\n`" + token + "`", false);
                 }
                 case "config" -> {
                     if (!"r".equals(subcommand))
@@ -127,16 +116,17 @@ public final class CommandHandler {
                                             + e.getMessage());
                         }
                     }
-                    yield mudou
+                    String msg = mudou
                             ? "r=" + novoR + " (versão " + config.versao() + ")"
                             : "r=" + novoR + " (já era o valor atual)";
+                    yield new Reply("/config recebido: " + msg, false);
                 }
                 case "recuperar" -> {
                     long de = positive(args, "de"), ate = positive(args, "ate");
                     if (de > ate)
                         throw new IllegalArgumentException("de deve ser menor ou igual a ate.");
                     if (recovery == null) {
-                        yield "de=" + de + ", ate=" + ate;
+                        yield new Reply("/recuperar recebido: de=" + de + ", ate=" + ate, false);
                     }
                     byte[] masterKey = carregarMasterKey();
                     Recovery.ResultadoRecuperacao<String> res = recovery.recuperar(
@@ -150,15 +140,13 @@ public final class CommandHandler {
                     );
                     String conteudo = formatarResultadoRecuperacao(res);
                     if (conteudo.length() <= LIMITE_TEXTO) {
-                        // Cabe no texto: devolve como resposta normal.
-                        yield conteudo;
+                        yield new Reply("/recuperar recebido: " + conteudo, false);
                     }
-                    // Não cabe: devolve resumo curto + anexo com tudo.
                     String resumo = "de=" + res.lsnDe()
                             + ", ate=" + res.lsnAte()
                             + ", registos=" + res.registos().size()
                             + " (resposta completa em anexo)";
-                    return new Reply(
+                    yield new Reply(
                             "/recuperar recebido: " + resumo,
                             false,
                             "recuperacao-" + res.lsnDe() + "-" + res.lsnAte() + ".txt",
@@ -170,9 +158,9 @@ public final class CommandHandler {
                     try {
                         boolean removed = hub.removerReplica(id);
                         if (!removed) {
-                            yield "Não existe nenhuma réplica registada com o ID `" + id + "`.";
+                            yield new Reply("Não existe nenhuma réplica registada com o ID `" + id + "`.", false);
                         }
-                        yield "Réplica `" + id + "` removida e sessões associadas revogadas.";
+                        yield new Reply("/replica-remover recebido: Réplica `" + id + "` removida e sessões associadas revogadas.", false);
                     } catch (IOException e) {
                         throw new IllegalStateException(
                                 "Falha ao persistir a remoção da réplica.", e);
@@ -182,18 +170,24 @@ public final class CommandHandler {
                     int n = (int) positive(args, "n");
                     int intervalo = (int) positive(args, "intervaloms");
                     try {
-                        yield "n=" + arquivo.rajada(n, intervalo, "sintetico");
+                        yield new Reply("/rajada recebido: n=" + arquivo.rajada(n, intervalo, "sintetico"), false);
                     } catch (java.io.IOException e) {
                         throw new IllegalStateException("Falha na rajada.", e);
                     }
                 }
                 default -> throw new IllegalArgumentException("Comando desconhecido.");
             };
-            String text = "/" + command + " recebido: " + details;
-            if (text.length() > LIMITE_TEXTO) {
-                text = text.substring(0, LIMITE_TEXTO) + "… [texto abreviado]";
+
+            if (reply.text().length() > LIMITE_TEXTO) {
+                return new Reply(
+                        reply.text().substring(0, LIMITE_TEXTO) + "… [texto abreviado]",
+                        reply.error(),
+                        reply.anexoNome(),
+                        reply.anexoConteudo()
+                );
             }
-            return new Reply(text, false);
+            return reply;
+
         } catch (IllegalArgumentException e) {
             return new Reply("Erro: " + e.getMessage(), true);
         }

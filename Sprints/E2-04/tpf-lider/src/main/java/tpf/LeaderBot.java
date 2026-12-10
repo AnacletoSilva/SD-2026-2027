@@ -158,24 +158,23 @@ public final class LeaderBot extends ListenerAdapter {
         this.recuperacaoTotalPendenteNoArranque =
                 Recovery.precisaRecuperacaoTotalNoArranque(DIRETORIO_DADOS_LIDER);
 
-        // 1) Primeiro: fonte única de R.
         this.replicationConfig = new ReplicationConfig(Wire.R_INICIAL);
 
-        // 2) ArquivoLider recebe a config → Catalog partilha a mesma.
         this.arquivo = new ArquivoLider(DIRETORIO_DADOS_LIDER, replicationConfig);
 
-        // 3) Hub e registry.
         this.hub = new PubSubHub(Wire.PORTO, DIRETORIO_DADOS_LIDER, arquivo);
         this.registry = new ReplicaRegistry();
         this.heartbeatService = new HeartbeatService(registry, arquivo);
 
-        // 4) Coordinator com a mesma config.
+        // Corrigido para 7 argumentos
         this.replicationCoordinator = new ReplicationCoordinator(
                 registry,
                 arquivo.getCatalog(),
                 hub,
                 DIRETORIO_SELADOS_LIDER,
-                replicationConfig
+                Wire.ACK_TIMEOUT_MS,
+                replicationConfig,
+                arquivo
         );
 
         this.recovery = new Recovery(
@@ -198,27 +197,28 @@ public final class LeaderBot extends ListenerAdapter {
 
         heartbeatService.setReplicaRecuperadaHandler(replicaId -> {
             int iniciados = replicationCoordinator.reconciliarSubreplicados();
-            System.out.println(
-                    "Reconciliação após recuperação de " + replicaId
-                            + ": " + iniciados
-                            + " chunks com novas tentativas de replicação.");
+            System.out.println("Reconciliação após recuperação de " + replicaId
+                    + ": " + iniciados + " chunks com novas tentativas de replicação.");
         });
 
         arquivo.setChunkSealedHandler(chunkId -> {
             try {
                 replicationCoordinator.iniciarReplicacao(chunkId);
             } catch (IOException e) {
-                throw new IllegalStateException(
-                        "Erro ao iniciar replicação do chunk " + chunkId, e);
+                throw new IllegalStateException("Erro ao iniciar replicação do chunk " + chunkId, e);
             }
         });
 
         this.hub.setLeaderMessageHandler(this::processarMensagemReplica);
 
-        // 5) Handler com a mesma config + coordinator.
         this.handler = new CommandHandler(
-                arquivo, hub, registry, recovery,
-                replicationConfig, replicationCoordinator);
+                arquivo,
+                hub,
+                registry,
+                recovery,
+                replicationConfig,
+                replicationCoordinator
+        );
     }
 
     public boolean isRecuperacaoTotalPendenteNoArranque() {
@@ -910,8 +910,6 @@ public final class LeaderBot extends ListenerAdapter {
                         true);
             }
 
-            // Se a resposta tem anexo, envia o ficheiro com o texto como
-            // mensagem de acompanhamento. Caso contrário, envia só o texto.
             if (reply.temAnexo()) {
                 FileUpload anexo = FileUpload.fromData(
                         reply.anexoConteudo().getBytes(StandardCharsets.UTF_8),
