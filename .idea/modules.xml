@@ -2,10 +2,17 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/Repository.iml" filepath="$PROJECT_DIR$/.idea/Repository.iml" />
+      <module fileurl="file://$PROJECT_DIR$/Sprints/E2-04/tpf-lider/src/main/main.iml" filepath="$PROJECT_DIR$/Sprints/E2-04/tpf-lider/src/main/main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/Sprints/E2-03/tpf-replica/src/main/main2.iml" filepath="$PROJECT_DIR$/Sprints/E2-03/tpf-replica/src/main/main2.iml" />
+      <module fileurl="file://$PROJECT_DIR$/Sprints/E2-03/tpf-lider/src/main/main3.iml" filepath="$PROJECT_DIR$/Sprints/E2-03/tpf-lider/src/main/main3.iml" />
+      <module fileurl="file://$PROJECT_DIR$/Sprints/E2-04/tpf-replica/src/main/main4.iml" filepath="$PROJECT_DIR$/Sprints/E2-04/tpf-replica/src/main/main4.iml" />
       <module fileurl="file://$PROJECT_DIR$/Sprints/E1-COMINDIR05/raft04-no/raft04-no.iml" filepath="$PROJECT_DIR$/Sprints/E1-COMINDIR05/raft04-no/raft04-no.iml" />
       <module fileurl="file://$PROJECT_DIR$/Sprints/E1-COMINDIR05/raft04-processador/raft04-processador.iml" filepath="$PROJECT_DIR$/Sprints/E1-COMINDIR05/raft04-processador/raft04-processador.iml" />
       <module fileurl="file://$PROJECT_DIR$/Sprints/E1-COMINDIR05/raft04-produtor/raft04-produtor.iml" filepath="$PROJECT_DIR$/Sprints/E1-COMINDIR05/raft04-produtor/raft04-produtor.iml" />
+      <module fileurl="file://$PROJECT_DIR$/Sprints/E2-04/tpf-replica/src/test/test.iml" filepath="$PROJECT_DIR$/Sprints/E2-04/tpf-replica/src/test/test.iml" />
+      <module fileurl="file://$PROJECT_DIR$/Sprints/E2-03/tpf-lider/src/test/test2.iml" filepath="$PROJECT_DIR$/Sprints/E2-03/tpf-lider/src/test/test2.iml" />
+      <module fileurl="file://$PROJECT_DIR$/Sprints/E2-03/tpf-replica/src/test/test3.iml" filepath="$PROJECT_DIR$/Sprints/E2-03/tpf-replica/src/test/test3.iml" />
+      <module fileurl="file://$PROJECT_DIR$/Sprints/E2-04/tpf-lider/src/test/test4.iml" filepath="$PROJECT_DIR$/Sprints/E2-04/tpf-lider/src/test/test4.iml" />
     </modules>
   </component>
 </project>
